@@ -360,6 +360,7 @@ Route::middleware(AdminAuthentication::class)->group(function () {
         Route::post('getRoundFreeVideos', [AdminRoundController::class, 'getRoundFreeVideos']);
 
         Route::post('getAllStudentInRound', [AdminRoundController::class, 'getAllStudentInRound']);
+        Route::post('removeDuplicateSubscriptions', [AdminRoundController::class, 'removeDuplicateSubscriptions']);
         Route::post('getRoundStudentsCompletion', [AdminRoundCompletionController::class, 'getRoundStudentsCompletion']);
         Route::post('getStudentCompletion', [AdminRoundCompletionController::class, 'getStudentCompletion']);
         Route::post('getStudentRateRound', [AdminRoundController::class, 'getStudentRateRound']);

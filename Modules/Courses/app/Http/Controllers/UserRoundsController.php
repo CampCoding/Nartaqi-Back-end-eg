@@ -173,19 +173,29 @@ class UserRoundsController extends Controller
     {
 
         $data = $request->validated();
-        $studentRound = UserRounds::where('student_id', $data['student_id'])->where('round_id', $data['round_id'])->first();
-        if ($studentRound) {
-            return res_data('لقد انضمت  لهذه الدوره من قبل', 'error', 400);
+
+        // One request at a time per student and round (two at the same moment could both pass the check).
+        $lock = UserRounds::enrollmentLock((int) $data['student_id'], (int) $data['round_id']);
+        if (!$lock->get()) {
+            return res_data('جاري الاشتراك في هذه الدورة، انتظر ثواني', 'error', 409);
         }
-        $studentRound = UserRounds::create([
-            'student_id' => $data['student_id'],
-            'round_id' => $data['round_id'],
-            'status' => 'active',
-            'end_date' => now()->addYears(1),
-            'day' => now()->toDateString(),
-            'time' => now()->toTimeString(),
-            'payment_id' => null,
-        ]);
+        try {
+            $studentRound = UserRounds::where('student_id', $data['student_id'])->where('round_id', $data['round_id'])->first();
+            if ($studentRound) {
+                return res_data('لقد انضمت  لهذه الدوره من قبل', 'error', 400);
+            }
+            $studentRound = UserRounds::create([
+                'student_id' => $data['student_id'],
+                'round_id' => $data['round_id'],
+                'status' => 'active',
+                'end_date' => now()->addYears(1),
+                'day' => now()->toDateString(),
+                'time' => now()->toTimeString(),
+                'payment_id' => null,
+            ]);
+        } finally {
+            $lock->release();
+        }
         if (!$studentRound) {
             return res_data('فشل إنضمامك لهذه الدورة', 'error', 400);
         }

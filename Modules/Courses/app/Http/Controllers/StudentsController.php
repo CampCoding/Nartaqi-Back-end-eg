@@ -86,15 +86,51 @@ class StudentsController extends Controller
             'student_id' => 'required|exists:students,id',
             'round_id' => 'required|exists:rounds,id',
         ]);
-        $studentRound = UserRounds::create([
-            'student_id' => $data['student_id'],
-            'round_id' => $data['round_id'],
-            'status' => 'active',
-            'end_date' => now()->addYears(1),
-            'day' => now()->toDateString(),
-            'time' => now()->toTimeString(),
-            'payment_id' => null,
-        ]);
+
+        // One request at a time per student and round: a second click while the first was still
+        // sending the WhatsApp message used to add the student a second time.
+        $lock = UserRounds::enrollmentLock((int) $data['student_id'], (int) $data['round_id']);
+        if (!$lock->get()) {
+            return res_data('جاري إضافة الطالب لهذه الدورة، انتظر ثواني', 'error', 409);
+        }
+
+        try {
+            $existing = UserRounds::where('student_id', $data['student_id'])
+                ->where('round_id', $data['round_id'])
+                ->get();
+
+            if ($existing->isNotEmpty()) {
+                $studentRound = UserRounds::keeperOf($existing);
+
+                if ($studentRound->isCurrent()) {
+                    return res_data(
+                        'الطالب مشترك في هذه الدورة بالفعل' . ($studentRound->end_date ? ' حتى ' . substr((string) $studentRound->end_date, 0, 10) : ''),
+                        'error',
+                        409
+                    );
+                }
+
+                // Expired or inactive: renew the same subscription instead of adding another one.
+                $studentRound->update([
+                    'status' => 'active',
+                    'end_date' => now()->addYears(1),
+                    'day' => now()->toDateString(),
+                    'time' => now()->toTimeString(),
+                ]);
+            } else {
+                $studentRound = UserRounds::create([
+                    'student_id' => $data['student_id'],
+                    'round_id' => $data['round_id'],
+                    'status' => 'active',
+                    'end_date' => now()->addYears(1),
+                    'day' => now()->toDateString(),
+                    'time' => now()->toTimeString(),
+                    'payment_id' => null,
+                ]);
+            }
+        } finally {
+            $lock->release();
+        }
 
         // Send congratulatory SMS
         try {

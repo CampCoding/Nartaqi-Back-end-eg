@@ -358,6 +358,64 @@ class AdminRoundController extends Controller
         return res_data($formattedData, 'success', 200);
     }
 
+    /**
+     * Students subscribed to the same round more than once (a double click on "add student" before
+     * the fix). Without apply it only lists them. With apply=1 it keeps one subscription per student
+     * and round (the paid one, then an active one, then the one ending last, then the oldest), gives it
+     * the latest end date of the group, and deletes the others. Nothing else refers to a subscription id.
+     */
+    public function removeDuplicateSubscriptions(Request $request)
+    {
+        $data = $request->validate([
+            'round_id' => 'nullable|integer|exists:rounds,id',
+            'apply' => 'nullable|boolean',
+        ]);
+        $apply = (bool) ($data['apply'] ?? false);
+
+        $duplicateKeys = UserRounds::query()
+            ->when($data['round_id'] ?? null, fn ($q, $roundId) => $q->where('round_id', $roundId))
+            ->select('student_id', 'round_id')
+            ->groupBy('student_id', 'round_id')
+            ->havingRaw('COUNT(*) > 1')
+            ->get();
+
+        $students = Student::whereIn('id', $duplicateKeys->pluck('student_id')->unique())->pluck('name', 'id');
+        $groups = [];
+        $removedTotal = 0;
+
+        foreach ($duplicateKeys as $key) {
+            $rows = UserRounds::where('student_id', $key->student_id)->where('round_id', $key->round_id)->orderBy('id')->get();
+            $keeper = UserRounds::keeperOf($rows);
+            $removeIds = $rows->where('id', '!=', $keeper->id)->pluck('id')->values();
+            $endDate = $rows->pluck('end_date')->filter()->max() ?? $keeper->end_date;
+            $status = $rows->contains('status', 'active') ? 'active' : $keeper->status;
+
+            $groups[] = [
+                'student_id' => (int) $key->student_id,
+                'student_name' => $students[$key->student_id] ?? null,
+                'round_id' => (int) $key->round_id,
+                'kept_subscription_id' => $keeper->id,
+                'removed_subscription_ids' => $removeIds->all(),
+                'end_date' => $endDate,
+            ];
+            $removedTotal += $removeIds->count();
+
+            if ($apply) {
+                DB::transaction(function () use ($keeper, $removeIds, $endDate, $status) {
+                    $keeper->update(['end_date' => $endDate, 'status' => $status]);
+                    UserRounds::whereIn('id', $removeIds)->delete();
+                });
+            }
+        }
+
+        return res_data([
+            'applied' => $apply,
+            'duplicate_students' => count($groups),
+            $apply ? 'removed_count' : 'would_remove_count' => $removedTotal,
+            'groups' => $groups,
+        ], 'success', 200);
+    }
+
     public function makeCopyRoundWithAllData(Request $request)
     {
         $data = $request->validate([
