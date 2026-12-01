@@ -14,6 +14,7 @@ use Modules\Courses\Http\Controllers\AssignExamController;
 use Modules\Courses\Http\Controllers\CategoryPartsController;
 use Modules\Courses\Http\Controllers\GeneralAnswersRatingsController;
 use Modules\Courses\Http\Controllers\PaymentConfirmationsAdminController;
+use Modules\Courses\Http\Controllers\AdminPaymentsController;
 use Modules\Courses\Http\Controllers\ResourcesLinksController;
 use Modules\Courses\Http\Controllers\RoundLiveController;
 use Modules\Courses\Http\Controllers\RoundResourceController;
@@ -642,6 +643,15 @@ Route::middleware(AdminAuthentication::class)->group(function () {
     Route::prefix('admin/paymentConfirmations')->group(function () {
         Route::get('students-with-payments', [PaymentConfirmationsAdminController::class, 'studentsWithPayments']);
         Route::post('change-status', [PaymentConfirmationsAdminController::class, 'changeStatus']);
+    });
+
+    // Payment details page: every online payment attempt, per student, and why it failed.
+    Route::prefix('admin/payments')->group(function () {
+        Route::get('summary', [AdminPaymentsController::class, 'summary']);
+        Route::get('transactions', [AdminPaymentsController::class, 'transactions']);
+        Route::get('students', [AdminPaymentsController::class, 'students']);
+        Route::get('studentDetails', [AdminPaymentsController::class, 'studentDetails']);
+        Route::get('transactionDetails', [AdminPaymentsController::class, 'transactionDetails']);
     });
 });
 

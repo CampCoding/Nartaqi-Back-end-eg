@@ -436,7 +436,8 @@ class PaymentController extends Controller
                         if ($transaction) {
                             $transaction->update([
                                 'status' => 'failed',
-                                'raw_response' => array_merge((array)$transaction->raw_response, ['payment_failed' => $result])
+                                // The redirect's own query can carry the gateway's reason too (shown on the admin payments page).
+                                'raw_response' => array_merge((array)$transaction->raw_response, ['payment_failed' => $result, 'failed_redirect' => $request->query()])
                             ]);
                         }
                     } catch (\Exception $dbEx) {
