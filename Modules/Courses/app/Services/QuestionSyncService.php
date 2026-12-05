@@ -132,7 +132,7 @@ class QuestionSyncService
      * came from, then anywhere in the bank); a copy that was edited is linked by position when its exam
      * has the same shape as the bank exam it came from. Anything else stays unlinked (never guessed).
      */
-    public function linkExistingCopies(bool $apply = true): array
+    public function linkExistingCopies(bool $apply = true, ?callable $progress = null): array
     {
         $report = ['copy_exams' => 0, 'linked_by_text' => 0, 'linked_by_position' => 0, 'already_linked' => 0,
             'not_matched' => 0, 'paragraphs_linked' => 0, 'not_matched_examples' => []];
@@ -140,33 +140,57 @@ class QuestionSyncService
             return $report + ['error' => 'run the migration first'];
         }
 
-        // Every bank question by its content.
-        $bankExamIds = AdminExamModel::where(fn ($q) => $q->whereNull('from_copy')->orWhere('from_copy', '!=', '1'))->pluck('id');
+        // Every bank question by its content: only a short signature per question is kept in memory,
+        // questions are read in small batches (their texts can be very large).
+        $bankSectionIds = AdminExamSectionModel::select('id')->whereIn('exam_id',
+            AdminExamModel::select('id')->where(fn ($q) => $q->whereNull('from_copy')->orWhere('from_copy', '!=', '1')));
         $bankBySignature = [];
-        foreach ($this->questionsOfExams($bankExamIds) as $question) {
-            if (!$question->copied_from_id) {
-                $bankBySignature[$this->signature($question)] ??= $question->id;
+        $this->questionsQuery($bankSectionIds)->whereNull('copied_from_id')
+            ->chunkById(200, function ($questions) use (&$bankBySignature) {
+                foreach ($questions as $question) {
+                    $bankBySignature[$this->signature($question)] ??= $question->id;
+                }
+            });
+
+        $report['copy_exams'] = AdminExamModel::where('from_copy', '1')->count();
+        $done = 0;
+
+        // One copy exam at a time.
+        AdminExamModel::where('from_copy', '1')->select(['id', 'copied_from_id'])->chunkById(50, function ($exams) use (&$report, &$done, $bankBySignature, $apply, $progress) {
+            foreach ($exams as $exam) {
+                $this->linkCopyExam($exam, $bankBySignature, $apply, $report);
+                $done++;
+                if ($progress) {
+                    $progress($done, $report['copy_exams']);
+                }
             }
+        });
+
+        return $report;
+    }
+
+    private function linkCopyExam(AdminExamModel $exam, array $bankBySignature, bool $apply, array &$report): void
+    {
+        $sectionsOf = fn ($examId) => AdminExamSectionModel::select('id')->where('exam_id', $examId);
+        $sourceBySignature = [];
+        if ($exam->copied_from_id) {
+            $this->questionsQuery($sectionsOf($exam->copied_from_id))->chunkById(100, function ($sources) use (&$sourceBySignature) {
+                foreach ($sources as $source) {
+                    $sourceBySignature[$this->signature($source)] ??= self::rootOf($source);
+                }
+            });
         }
+        $positional = $this->positionalMap($exam->id, $exam->copied_from_id);
 
-        $copyExams = AdminExamModel::where('from_copy', '1')->get(['id', 'copied_from_id']);
-        $report['copy_exams'] = $copyExams->count();
-
-        foreach ($copyExams as $exam) {
-            $copyQuestions = $this->questionsOfExams([$exam->id]);
-            $source = $exam->copied_from_id ? $this->questionsOfExams([$exam->copied_from_id]) : collect();
-            $sourceBySignature = $source->groupBy(fn ($q) => $this->signature($q))->map->first();
-            $positional = $this->positionalMap($exam->id, $exam->copied_from_id);
-
-            $links = [];
-            foreach ($copyQuestions as $question) {
+        $links = [];
+        $this->questionsQuery($sectionsOf($exam->id))->chunkById(100, function ($questions) use (&$links, &$report, $exam, $sourceBySignature, $bankBySignature, $positional) {
+            foreach ($questions as $question) {
                 if ($question->copied_from_id) {
                     $report['already_linked']++;
                     continue;
                 }
                 $signature = $this->signature($question);
-                $match = $sourceBySignature[$signature] ?? null;
-                $root = $match ? self::rootOf($match) : ($bankBySignature[$signature] ?? null);
+                $root = $sourceBySignature[$signature] ?? $bankBySignature[$signature] ?? null;
 
                 if ($root) {
                     $report['linked_by_text']++;
@@ -184,18 +208,16 @@ class QuestionSyncService
                     $links[$question->id] = $root;
                 }
             }
+        });
 
-            if ($apply && $links) {
-                DB::transaction(function () use ($links, &$report) {
-                    foreach ($links as $questionId => $root) {
-                        AdminQuestionsModel::withTrashed()->where('id', $questionId)->update(['copied_from_id' => $root]);
-                    }
-                    $report['paragraphs_linked'] += $this->linkParagraphsOf(array_keys($links));
-                });
-            }
+        if ($apply && $links) {
+            DB::transaction(function () use ($links, &$report) {
+                foreach ($links as $questionId => $root) {
+                    AdminQuestionsModel::withTrashed()->where('id', $questionId)->update(['copied_from_id' => $root]);
+                }
+                $report['paragraphs_linked'] += $this->linkParagraphsOf(array_keys($links));
+            });
         }
-
-        return $report;
     }
 
     /** Link the paragraphs of just-linked copy questions to the bank question's paragraph. */
@@ -263,14 +285,13 @@ class QuestionSyncService
         return $result;
     }
 
-    private function questionsOfExams($examIds): Collection
+    /** Questions of the given sections (a sub-query), with only the columns the matching needs. */
+    private function questionsQuery($sectionIds)
     {
-        $sectionIds = AdminExamSectionModel::whereIn('exam_id', $examIds)->pluck('id');
-
-        return AdminQuestionsModel::with(['options' => fn ($q) => $q->orderBy('id')])
+        return AdminQuestionsModel::select(['id', 'exam_section_id', 'question_text', 'copied_from_id'])
+            ->with(['options' => fn ($q) => $q->select(['id', 'question_id', 'option_text', 'is_correct'])->orderBy('id')])
             ->whereIn('exam_section_id', $sectionIds)
-            ->orderBy('id')
-            ->get();
+            ->orderBy('id');
     }
 
     /** Same text and same options in the same order = same question. */
