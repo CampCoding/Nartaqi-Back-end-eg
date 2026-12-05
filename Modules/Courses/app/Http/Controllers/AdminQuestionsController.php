@@ -24,6 +24,7 @@ use Modules\Courses\Models\AssignExamModel;
 use Modules\Courses\Models\LessonsModel;
 use Modules\Courses\Models\RoundContetModel;
 use Modules\Courses\Models\Rounds;
+use Modules\Courses\Services\QuestionSyncService;
 use Illuminate\Support\Facades\Storage;
 
 class AdminQuestionsController extends Controller
@@ -267,21 +268,16 @@ class AdminQuestionsController extends Controller
             if ($request->exists('description')) {
                 $changes['description'] = $data['description'] ?? null;
             }
-            $question->update($changes);
 
-            QuestionOptionsModel::where('question_id', $question->id)->delete();
+            // The same edit goes to the bank question and every course copy of it. Options are updated
+            // in place (same ids), so students' saved answers stay attached to them.
+            $syncedCount = app(QuestionSyncService::class)->editQuestion($question, $changes, $data['mcq_array']);
 
-            foreach ($data['mcq_array'] as $mcq_option) {
-                QuestionOptionsModel::create([
-                    'question_id' => $question->id,
-                    'option_text' => $mcq_option['answer'],
-                    'is_correct' => $mcq_option['correct_or_not'] == "1" ? 1 : 0,
-                    'question_explanation' => !empty($mcq_option['question_explanation']) ? $mcq_option['question_explanation'] : '',
-                ]);
-            }
+            $question = $question->fresh()->load('options');
+            $question->setAttribute('synced_copies_count', $syncedCount);
 
             return res_data(
-                $question->load('options'),
+                $question,
                 'تم تعديل السؤال والخيارات بنجاح',
                 200
             );
@@ -303,10 +299,14 @@ class AdminQuestionsController extends Controller
             $quesParagra =  QuestionParagraphsModel::find($data['id']);
 
             // Only fields that were sent change, so editing the text alone doesn't wipe the voice/description.
-            $quesParagra->update(collect(['paragraph_content', 'voice', 'description'])
+            // The same edit goes to the bank paragraph and every course copy of it.
+            $syncedCount = app(QuestionSyncService::class)->editParagraph($quesParagra, collect(['paragraph_content', 'voice', 'description'])
                 ->filter(fn ($field) => $request->exists($field))
                 ->mapWithKeys(fn ($field) => [$field => $data[$field] ?? null])
                 ->all());
+
+            $quesParagra = $quesParagra->fresh();
+            $quesParagra->setAttribute('synced_copies_count', $syncedCount);
 
             return res_data($quesParagra, 'تم تعديل الفقرة بنجاح', 200);
         } catch (\Illuminate\Validation\ValidationException $e) {
@@ -734,6 +734,20 @@ class AdminQuestionsController extends Controller
      * paragraph with its deleted questions), each with where it was deleted from: the exam section, the
      * exam and the rounds/lessons the exam is assigned to. Filters are optional.
      */
+    /**
+     * Link the questions of course copies made before question syncing existed to their bank question
+     * (the migration already does it once). Without apply it only reports what would be linked.
+     */
+    public function linkCopiedQuestions(Request $request)
+    {
+        $data = $request->validate(['apply' => 'nullable|boolean']);
+        $apply = (bool) ($data['apply'] ?? false);
+
+        $report = app(QuestionSyncService::class)->linkExistingCopies($apply);
+
+        return res_data(['applied' => $apply] + $report, 'success', 200);
+    }
+
     public function getDeletedQuestions(Request $request)
     {
         $data = $request->validate([

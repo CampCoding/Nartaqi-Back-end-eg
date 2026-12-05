@@ -299,6 +299,7 @@ Route::middleware(AdminAuthentication::class)->group(function () {
         Route::post('searchBankQuestions', [AdminQuestionsController::class, 'searchBankQuestions']);
         Route::post('addBankQuestionsToSection', [AdminQuestionsController::class, 'addBankQuestionsToSection']);
         Route::post('sortQuestions', [AdminQuestionsController::class, 'sortQuestions']);
+        Route::post('linkCopiedQuestions', [AdminQuestionsController::class, 'linkCopiedQuestions']);
         Route::post('getDeletedQuestions', [AdminQuestionsController::class, 'getDeletedQuestions']);
         Route::post('restoreQuestions', [AdminQuestionsController::class, 'restoreQuestions']);
         Route::post('forceDeleteQuestions', [AdminQuestionsController::class, 'forceDeleteQuestions']);

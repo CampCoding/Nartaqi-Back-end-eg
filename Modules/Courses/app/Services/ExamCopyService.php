@@ -62,6 +62,10 @@ class ExamCopyService
                 if (array_key_exists('question_id', $paragraph->getAttributes())) {
                     $newParagraph->question_id = null;
                 }
+                // Remember the bank paragraph, so editing it anywhere edits every copy.
+                if (QuestionSyncService::enabled()) {
+                    $newParagraph->copied_from_id = QuestionSyncService::rootOf($paragraph);
+                }
                 $newParagraph->save();
                 $paragraphMap[$paragraph->id] = $newParagraph->id;
             }
@@ -77,6 +81,10 @@ class ExamCopyService
                     $newQuestion->paragraph_id = null;
                 }
 
+                // Remember the bank question, so editing it anywhere edits every copy.
+                if (QuestionSyncService::enabled()) {
+                    $newQuestion->copied_from_id = QuestionSyncService::rootOf($question);
+                }
                 $newQuestion->created_at = now();
                 $newQuestion->updated_at = now();
                 $newQuestion->save();
