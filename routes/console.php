@@ -49,7 +49,7 @@ Artisan::command('fawaterk:check', function (Modules\Courses\Services\FawaterkCl
 // Old v2 payments: put back the invoice the old code lost and fold the webhook's "paid, amount 0" row into the
 // attempt (admin payments page). --check-gateway also asks Fawaterk about attempts still shown unpaid (v2 works
 // until 31 Dec 2026). Safe to run again.
-Artisan::command('payments:fix-old-invoices {--dry-run : Only report} {--check-gateway : Also ask Fawaterk about unpaid attempts}', function (Modules\Courses\Services\OldInvoicesRepair $repair) {
+Artisan::command('payments:fix-old-invoices {--dry-run : Only report} {--check-gateway : Also ask Fawaterk about unpaid attempts} {--delay=1 : Seconds between two Fawaterk calls}', function (Modules\Courses\Services\OldInvoicesRepair $repair) {
     $apply = !$this->option('dry-run');
     $bars = [];
     $report = $repair->run($apply, (bool) $this->option('check-gateway'), function (string $step, int $done, int $total) use (&$bars) {
@@ -63,7 +63,7 @@ Artisan::command('payments:fix-old-invoices {--dry-run : Only report} {--check-g
             $bars[$step]->finish();
             $this->newLine();
         }
-    });
+    }, max(0.0, (float) $this->option('delay')));
 
     $this->newLine();
     $this->line(json_encode(['applied' => $apply] + $report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
