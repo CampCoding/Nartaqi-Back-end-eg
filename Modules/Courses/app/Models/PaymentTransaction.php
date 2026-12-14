@@ -103,7 +103,7 @@ class PaymentTransaction extends Model
         $order = ['refund_webhook', 'cancel_webhook', 'failed_webhook', 'failed_redirect', 'payment_failed', 'webhook_update',
             'payment_callback', 'verification', 'webhook_creation', 'create_error', 'fulfilled'];
         // Our own bookkeeping, not a gateway response.
-        $meta = ['api_version', 'gateway_transaction_id'];
+        $meta = ['api_version', 'gateway_transaction_id', 'merged_duplicate'];
         $events = [];
 
         foreach ($order as $key) {

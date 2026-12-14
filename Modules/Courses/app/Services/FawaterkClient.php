@@ -63,7 +63,8 @@ class FawaterkClient
             $id = $result['data']['intent_key'] ?? null;
         } else {
             $result = $this->v2('post', '/api/v2/createInvoiceLink', $v2);
-            $id = $result['data']['invoice_id'] ?? null;
+            // v2 answers {"url", "invoiceKey", "invoiceId"} (camelCase; reading invoice_id left old rows without their invoice).
+            $id = $result['data']['invoiceId'] ?? ($result['data']['invoice_id'] ?? null);
         }
 
         $url = $result['data']['url'] ?? null;

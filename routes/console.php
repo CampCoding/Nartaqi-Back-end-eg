@@ -45,3 +45,26 @@ Artisan::command('fawaterk:check', function (Modules\Courses\Services\FawaterkCl
     $this->line('Webhook URL for Fawaterk → Integrations (webhook, failed, cancellation and refund): <site>/api/payment/fawaterk/webhook');
     return 0;
 })->purpose('Check the Fawaterk payment settings');
+
+// Old v2 payments: put back the invoice the old code lost and fold the webhook's "paid, amount 0" row into the
+// attempt (admin payments page). --check-gateway also asks Fawaterk about attempts still shown unpaid (v2 works
+// until 31 Dec 2026). Safe to run again.
+Artisan::command('payments:fix-old-invoices {--dry-run : Only report} {--check-gateway : Also ask Fawaterk about unpaid attempts}', function (Modules\Courses\Services\OldInvoicesRepair $repair) {
+    $apply = !$this->option('dry-run');
+    $bars = [];
+    $report = $repair->run($apply, (bool) $this->option('check-gateway'), function (string $step, int $done, int $total) use (&$bars) {
+        if (!isset($bars[$step])) {
+            $this->line($step === 'gateway' ? 'Asking Fawaterk about unpaid attempts...' : 'Old attempts without their invoice...');
+            $bars[$step] = $this->output->createProgressBar(max($total, 1));
+            $bars[$step]->start();
+        }
+        $bars[$step]->setProgress(min($done, max($total, 1)));
+        if ($done >= $total) {
+            $bars[$step]->finish();
+            $this->newLine();
+        }
+    });
+
+    $this->newLine();
+    $this->line(json_encode(['applied' => $apply] + $report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+})->purpose('Repair old Fawaterk v2 payment rows (lost invoice ids, duplicate "paid 0" rows)');
