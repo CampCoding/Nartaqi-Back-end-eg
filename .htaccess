@@ -1,6 +1,13 @@
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
+    # Only public/ and files on the public disk may be served directly;
+    # never expose .env, logs, source files or directory listings.
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^(?!public/) - [F,L]
+    RewriteCond %{REQUEST_FILENAME} -f
+    RewriteRule ^(?!public/|storage/app/public/) - [F,L]
+
      RewriteCond %{REQUEST_FILENAME} !-f
     RewriteCond %{REQUEST_FILENAME} !-d
 

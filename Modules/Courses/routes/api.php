@@ -223,6 +223,7 @@ Route::middleware([Authentication::class])->group(function () {
         Route::get('show', [StudentQuestionFolderController::class, 'showFolderExam']);
         Route::post('store_answers', [StudentQuestionFolderController::class, 'storeAnswers']);
         Route::post('finish', [StudentQuestionFolderController::class, 'finish']);
+        Route::post('retake', [StudentQuestionFolderController::class, 'retake']);
     });
 
     Route::prefix('user/competitions')->group(function () {

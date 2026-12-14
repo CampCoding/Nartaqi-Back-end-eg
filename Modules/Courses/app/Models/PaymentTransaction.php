@@ -100,7 +100,10 @@ class PaymentTransaction extends Model
     public function gatewayEvents(): array
     {
         $raw = is_array($this->raw_response) ? $this->raw_response : [];
-        $order = ['failed_redirect', 'payment_failed', 'webhook_update', 'payment_callback', 'webhook_creation'];
+        $order = ['refund_webhook', 'cancel_webhook', 'failed_webhook', 'failed_redirect', 'payment_failed', 'webhook_update',
+            'payment_callback', 'verification', 'webhook_creation', 'create_error', 'fulfilled'];
+        // Our own bookkeeping, not a gateway response.
+        $meta = ['api_version', 'gateway_transaction_id'];
         $events = [];
 
         foreach ($order as $key) {
@@ -109,7 +112,7 @@ class PaymentTransaction extends Model
             }
         }
         // What was left is the response of creating the invoice.
-        $created = array_diff_key($raw, array_flip($order));
+        $created = array_diff_key($raw, array_flip($order), array_flip($meta));
         if ($created) {
             $events['invoice_created'] = $created;
         }

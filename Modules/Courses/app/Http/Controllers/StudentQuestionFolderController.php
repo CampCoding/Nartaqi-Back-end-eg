@@ -485,6 +485,71 @@ class StudentQuestionFolderController extends Controller
     }
 
     /**
+     * Retake a folder exam: a new attempt with the same questions in the same order, the same title
+     * and (unless another one is asked for) the same mode. The finished attempt is kept as it is, so
+     * it stays in the folder's exam history with its score. Questions deleted since are left out.
+     */
+    public function retake(Request $request)
+    {
+        $data = $request->validate([
+            'id' => 'required|integer',
+            'mode' => 'nullable|in:default,tiger',
+        ]);
+
+        $studentId = $request->user()->id;
+
+        $folderExam = StudentFolderExamModel::where('student_id', $studentId)
+            ->where('id', $data['id'])
+            ->first();
+
+        if (!$folderExam) {
+            return res_data('الاختبار غير موجود', 'error', 404);
+        }
+
+        $orderedQuestionIds = StudentFolderExamQuestionModel::where('folder_exam_id', $folderExam->id)
+            ->orderBy('sort_order')
+            ->pluck('question_id');
+
+        $existingIds = AdminQuestionsModel::whereIn('id', $orderedQuestionIds)->pluck('id')->flip();
+        $questionIds = $orderedQuestionIds
+            ->filter(fn ($questionId) => isset($existingIds[$questionId]))
+            ->unique()
+            ->values();
+
+        if ($questionIds->isEmpty()) {
+            return res_data('الاختبار لا يحتوي على أسئلة', 'error', 422);
+        }
+
+        $newExam = DB::transaction(function () use ($studentId, $folderExam, $data, $questionIds) {
+            $newExam = StudentFolderExamModel::create([
+                'student_id' => $studentId,
+                'folder_id' => $folderExam->folder_id,
+                'title' => $folderExam->title,
+                'mode' => $data['mode'] ?? $folderExam->mode,
+                'question_count' => $questionIds->count(),
+                'status' => 'created',
+            ]);
+
+            foreach ($questionIds as $index => $questionId) {
+                StudentFolderExamQuestionModel::create([
+                    'folder_exam_id' => $newExam->id,
+                    'question_id' => $questionId,
+                    'sort_order' => $index,
+                ]);
+            }
+
+            return $newExam;
+        });
+
+        // Same shape as generate_exam: folder_exam_id for the frontend.
+        return res_data(
+            ['folder_exam_id' => $newExam->id] + $newExam->toArray(),
+            'success',
+            201
+        );
+    }
+
+    /**
      * Shared formatter: groups paragraph_mcq questions under their paragraph
      * (same convention as ExamSectionsController::get_mock_exam_sectionsWithQuestions).
      */

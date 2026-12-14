@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Modules\Courses\Services\FawaterkPayments;
 
 class PaymentController extends Controller
 {
@@ -234,222 +235,23 @@ class PaymentController extends Controller
             return res_data('An error occurred while sending payment: ' . $e->getMessage(), 'failed', 500);
         }
     }
-    public function paymentCallback(Request $request)
+    /**
+     * Fawaterk sends the student here after paying (also used for "pending" methods such as Fawry).
+     * The payment is checked with Fawaterk and activated if paid (the webhook does the same; whichever comes first).
+     */
+    public function paymentCallback(Request $request, FawaterkPayments $payments)
     {
-        Log::info("Fawaterak paymentCallback hit", $request->all());
-        $frontendRedirect = env('FRONTEND_URL', 'https://eg.nartaqi.net');
-        $invoiceId = $request->query('invoice_id') ?? $request->query('invoiceId'); // From Fawaterak
+        Log::info("Fawaterak paymentCallback hit", $request->query());
+        [$frontendRedirect, $platform] = $payments->handleReturn($request, false);
 
-        if ($invoiceId) {
-            $FAWATERAK_API_URL = 'https://app.fawaterk.com/api/v2';
-            $API_KEY = "3fa3a46b49869715bf5a149e126468adb8dfbdc560decdd41e";
-
-            try {
-                $response = Http::withHeaders([
-                    'Authorization' => 'Bearer ' . $API_KEY,
-                    'Content-Type' => 'application/json'
-                ])->get($FAWATERAK_API_URL . '/getInvoiceData/' . $invoiceId);
-
-                Log::info("Fawaterak getInvoiceData response: " . $response->body());
-
-                if ($response->successful()) {
-                    $result = $response->json();
-
-                    $invoiceStatus = $result['data']['status_text'] ?? ($result['data']['invoice_status'] ?? '');
-                    $isPaid = strtolower($invoiceStatus) === 'paid' || strtolower($invoiceStatus) === 'success' || ($result['data']['paid'] ?? 0) == 1;
-
-                    if ($isPaid) {
-                        // Check different possible locations for payload
-                        $payLoad = $result['data']['pay_load'] ?? ($result['data']['payload'] ?? ($result['data']['payLoad'] ?? []));
-                        if (is_string($payLoad)) {
-                            $payLoad = json_decode($payLoad, true) ?? [];
-                        }
-
-                        $studentId = $payLoad['student_id'] ?? null;
-                        $roundId = $payLoad['round_id'] ?? null;
-                        $type = $payLoad['type'] ?? 'single';
-
-                        $couponCode = $payLoad['coupon_code'] ?? null;
-                        if ($couponCode) {
-                            $couponCode = strtoupper($couponCode);
-                        }
-
-                        if ($roundId) {
-                            $frontendRedirect = rtrim($frontendRedirect, '/') . '/course/' . $roundId;
-                        }
-
-                        // Update payment transaction in DB
-                        $isAlreadyPaid = false;
-                        try {
-                            $transaction = \Modules\Courses\Models\PaymentTransaction::where('invoice_id', $invoiceId)->first();
-                            if ($transaction) {
-                                $isAlreadyPaid = ($transaction->status === 'paid');
-                                $transaction->update([
-                                    'status' => 'paid',
-                                    'raw_response' => array_merge((array)$transaction->raw_response, ['payment_callback' => $result])
-                                ]);
-                            }
-                        } catch (\Exception $dbEx) {
-                            Log::error('Failed to update PaymentTransaction in paymentCallback: ' . $dbEx->getMessage());
-                        }
-
-                        // Increment coupon usage if used
-                        if ($couponCode && !$isAlreadyPaid) {
-                            try {
-                                if ($transaction && $transaction->round_id) {
-                                    $couponExists = \Modules\Courses\Models\Coupon::findForRound($couponCode, $transaction->round_id);
-                                } else {
-                                    $couponExists = \Modules\Courses\Models\Coupon::where('code', $couponCode)->where('target', 'store')->first();
-                                }
-
-                                if ($couponExists && !\Modules\Courses\Models\Coupon::where('id', $couponExists->id)->where('updated_at', '>=', now()->subMinutes(5))->exists()) {
-                                    $couponExists->increment('used_count');
-                                }
-                            } catch (\Exception $e) {
-                                Log::error('Failed to increment coupon in PaymentController callback: ' . $e->getMessage());
-                            }
-                        }
-
-                        // // Manually enroll student if they are not already enrolled (DISABLED - ACTIVATION MOVED EXCLUSIVELY TO WEBHOOK)
-                        // if ($studentId) {
-                        //     if ($type === 'cart') {
-                        //         $cartItems = \Modules\Cart\Models\Cart::where('student_id', $studentId)->get();
-                        //         foreach ($cartItems as $item) {
-                        //             if ($item->type === 'rounds') {
-                        //                 $exists = \Modules\Courses\Models\UserRounds::where('student_id', $studentId)
-                        //                     ->where('round_id', $item->item_id)
-                        //                     ->first();
-                        // 
-                        //                 if (!$exists) {
-                        //                     \Modules\Courses\Models\UserRounds::create([
-                        //                         'student_id' => $studentId,
-                        //                         'round_id' => $item->item_id,
-                        //                         'status' => 'active',
-                        //                         'end_date' => now()->addYears(1),
-                        //                         'day' => now()->toDateString(),
-                        //                         'time' => now()->toTimeString(),
-                        //                         'payment_id' => $invoiceId,
-                        //                     ]);
-                        //                 } elseif ($exists->status !== 'active') {
-                        //                     $exists->update([
-                        //                         'status' => 'active',
-                        //                         'payment_id' => $invoiceId
-                        //                     ]);
-                        //                 }
-                        //             } elseif ($item->type === 'books') {
-                        //                 $storeItem = \Modules\Store\Models\Store::with('books')->find($item->item_id);
-                        //                 if ($storeItem) {
-                        //                     $booksCount = $storeItem->books->count();
-                        //                     foreach ($storeItem->books as $index => $book) {
-                        //                         $displayName = $booksCount > 1 
-                        //                             ? $storeItem->title . " - كتاب " . ($index + 1)
-                        //                             : $storeItem->title;
-                        // 
-                        //                         $existsBook = \Modules\Store\Models\StudentBook::where('student_id', $studentId)
-                        //                             ->where('store_id', $item->item_id)
-                        //                             ->where('book_url', $book->book_url)
-                        //                             ->first();
-                        // 
-                        //                         if (!$existsBook) {
-                        //                           \Modules\Store\Models\StudentBook::create([
-                        //                               'student_id' => $studentId,
-                        //                               'store_id' => $item->item_id,
-                        //                               'book_name' => $displayName,
-                        //                               'book_url' => $book->book_url,
-                        //                               'payment_id' => $invoiceId,
-                        //                           ]);
-                        //                         } else {
-                        //                             $existsBook->update(['payment_id' => $invoiceId]);
-                        //                         }
-                        //                     }
-                        //                 }
-                        //             }
-                        //         }
-                        //         \Modules\Cart\Models\Cart::where('student_id', $studentId)->delete();
-                        //     } elseif ($roundId) {
-                        //         $exists = \Modules\Courses\Models\UserRounds::where('student_id', $studentId)
-                        //             ->where('round_id', $roundId)
-                        //             ->first();
-                        // 
-                        //         if (!$exists) {
-                        //             \Modules\Courses\Models\UserRounds::create([
-                        //                 'student_id' => $studentId,
-                        //                 'round_id' => $roundId,
-                        //                 'status' => 'active',
-                        //                 'end_date' => now()->addYears(1),
-                        //                 'day' => now()->toDateString(),
-                        //                 'time' => now()->toTimeString(),
-                        //                 'payment_id' => $invoiceId,
-                        //             ]);
-                        //         } elseif ($exists->status !== 'active') {
-                        //             $exists->update([
-                        //                 'status' => 'active',
-                        //                 'payment_id' => $invoiceId
-                        //             ]);
-                        //         }
-                        //     }
-                        // }
-                    }
-                }
-            } catch (\Exception $e) {
-                Log::error("[PaymentCallback Fawaterak] " . $e->getMessage());
-            }
-        }
-
-        // Handle successful payment logic here
-        $platform = $request->query('platform', 'web');
         return view('courses::payment.success', compact('frontendRedirect', 'platform'));
     }
 
-    public function paymentFailed(Request $request)
+    /** Fawaterk sends the student here when the payment failed. */
+    public function paymentFailed(Request $request, FawaterkPayments $payments)
     {
-        $frontendRedirect = env('FRONTEND_URL', 'https://eg.nartaqi.net');
-        $invoiceId = $request->query('invoice_id') ?? $request->query('invoiceId');
+        [$frontendRedirect, $platform] = $payments->handleReturn($request, true);
 
-        if ($invoiceId) {
-            $FAWATERAK_API_URL = 'https://app.fawaterk.com/api/v2';
-            $API_KEY = "3fa3a46b49869715bf5a149e126468adb8dfbdc560decdd41e";
-
-            try {
-                $response = Http::withHeaders([
-                    'Authorization' => 'Bearer ' . $API_KEY,
-                    'Content-Type' => 'application/json'
-                ])->get($FAWATERAK_API_URL . '/getInvoiceData/' . $invoiceId);
-
-                if ($response->successful()) {
-                    $result = $response->json();
-
-                    $payLoad = $result['data']['pay_load'] ?? ($result['data']['payload'] ?? ($result['data']['payLoad'] ?? []));
-                    if (is_string($payLoad)) {
-                        $payLoad = json_decode($payLoad, true) ?? [];
-                    }
-
-                    $roundId = $payLoad['round_id'] ?? null;
-
-                    if ($roundId) {
-                        $frontendRedirect = rtrim($frontendRedirect, '/') . '/course/' . $roundId;
-                    }
-
-                    // Update payment transaction in DB as failed
-                    try {
-                        $transaction = \Modules\Courses\Models\PaymentTransaction::where('invoice_id', $invoiceId)->first();
-                        if ($transaction) {
-                            $transaction->update([
-                                'status' => 'failed',
-                                // The redirect's own query can carry the gateway's reason too (shown on the admin payments page).
-                                'raw_response' => array_merge((array)$transaction->raw_response, ['payment_failed' => $result, 'failed_redirect' => $request->query()])
-                            ]);
-                        }
-                    } catch (\Exception $dbEx) {
-                        Log::error('Failed to update PaymentTransaction in paymentFailed: ' . $dbEx->getMessage());
-                    }
-                }
-            } catch (\Exception $e) {
-                Log::error("[PaymentFailed Fawaterak] " . $e->getMessage());
-            }
-        }
-
-        $platform = $request->query('platform', 'web');
         return view('courses::payment.failed', compact('frontendRedirect', 'platform'));
     }
 }

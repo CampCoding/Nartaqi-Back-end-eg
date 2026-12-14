@@ -40,4 +40,14 @@ return [
         'base_url' => env('MYFATOORAH_BASE_URL'),
     ],
 
+    // Fawaterk payment gateway. API v3 is used once the OAuth client id/secret are set
+    // (dashboard: Integrations → OAuth client credentials); until then the old v2 API (ends 31 Dec 2026).
+    'fawaterk' => [
+        'base_url' => env('FAWATERK_BASE_URL', 'https://app.fawaterk.com'), // staging: https://staging.fawaterk.com
+        'api_key' => env('FAWATERK_API_KEY'),             // vendor API key: v2 calls + webhook signatures
+        'client_id' => env('FAWATERK_CLIENT_ID'),
+        'client_secret' => env('FAWATERK_CLIENT_SECRET'),
+        'verify_webhooks' => (bool) env('FAWATERK_VERIFY_WEBHOOKS', true), // reject webhooks with a wrong signature
+    ],
+
 ];

@@ -9,12 +9,12 @@ use Modules\Courses\Http\Requests\StoreStudentAnswerRequest;
 use Modules\Courses\Models\AdminQuestionsModel;
 use Modules\Courses\Models\StudentAnswerModel;
 use Modules\Courses\Models\StudentMockExamScratchModel;
-use Modules\Courses\Models\StudentScoreModel;
-use Modules\Courses\Models\ExamSectionsModel;
-use Modules\Courses\Models\AdminExamModel;
 use Modules\Courses\Models\StudentFolderExamModel;
 use Modules\Courses\Models\StudentFolderExamQuestionModel;
 use Modules\Courses\Models\StudentFolderExamAnswerModel;
+use Modules\Courses\Models\StudentScoreModel;
+use Modules\Courses\Models\ExamSectionsModel;
+use Modules\Courses\Models\AdminExamModel;
 
 class StudentAnswerController extends Controller
 {
@@ -522,6 +522,8 @@ class StudentAnswerController extends Controller
                     'difficulty_level' => $diffKey,
                     'difficulty_label' => $diffLabel,
                     'student_answer' => $studentAnswer?->student_answer,
+                    // The chosen option's id (folder exams; their student_answer is the option's text).
+                    'selected_option_id' => $studentAnswer?->selected_option_id ?? null,
                     'correct_answer' => $studentAnswer?->correct_answer ?? $correctOption?->option_text,
                     'explanation' => $questionExplanation,
                     'paragraph' => $q->paragraph ? [
