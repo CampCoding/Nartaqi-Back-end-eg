@@ -12,6 +12,7 @@ class RoundExamSectionModel extends Model
         'round_id',
         'title',
         'description',
+        'badge_text',
         'sort_number',
     ];
 

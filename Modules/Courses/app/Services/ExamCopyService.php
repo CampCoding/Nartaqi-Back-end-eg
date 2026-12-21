@@ -44,6 +44,10 @@ class ExamCopyService
         foreach ($sections as $section) {
             $newSection = $section->replicate();
             $newSection->exam_id = $newExam->id;
+            // Remember the bank section, so questions added to it later reach this copy too.
+            if (ExamSyncService::enabled()) {
+                $newSection->copied_from_id = $section->copied_from_id ?: $section->id;
+            }
             $newSection->created_at = now();
             $newSection->updated_at = now();
             $newSection->save();

@@ -13,6 +13,7 @@ use Modules\Courses\Models\AssignExamModel;
 use Modules\Courses\Models\StudentScoreModel;
 use Modules\Courses\Models\ExamPdfsModel;
 use Modules\Courses\Models\ExamVideoModel;
+use Modules\Courses\Services\ExamSyncService;
 use Modules\Courses\Services\RoundExamSectionsBuilder;
 
 class AdminExamSectionController extends Controller
@@ -114,6 +115,10 @@ class AdminExamSectionController extends Controller
             $section = AdminExamSectionModel::create($data);
             if ($section) {
                 $this->recalculateExamTotalTime($data['exam_id']);
+                // The same section in every course copy of a bank exam.
+                foreach (app(ExamSyncService::class)->sectionAdded($section) as $copyExamId) {
+                    $this->recalculateExamTotalTime($copyExamId);
+                }
             }
             return res_data(['section' => $section], 'success', 200);
         } catch (\Exception $e) {
@@ -124,8 +129,12 @@ class AdminExamSectionController extends Controller
     {
         $data = $request->validated();
         $section = AdminExamSectionModel::find($data['id']);
+        $before = $section->only(['title', 'description', 'time_if_free', 'success_percentage']);
         $section->update($data);
         $this->recalculateExamTotalTime($section->exam_id);
+        foreach (app(ExamSyncService::class)->sectionEdited($section->fresh(), $before) as $copyExamId) {
+            $this->recalculateExamTotalTime($copyExamId);
+        }
         return res_data($section, 'success', 200);
     }
     public function delete_exam_section(Request $request)
@@ -143,8 +152,13 @@ class AdminExamSectionController extends Controller
             }
 
             $examId = $section->exam_id;
+            // The copies' sections linked to a bank section go with it.
+            $copyExamIds = app(ExamSyncService::class)->sectionDeleting($section);
             $section->delete();
             $this->recalculateExamTotalTime($examId);
+            foreach ($copyExamIds as $copyExamId) {
+                $this->recalculateExamTotalTime($copyExamId);
+            }
 
             return res_data('تم حذف القسم بنجاح', 'success', 200);
         } catch (\Exception $e) {

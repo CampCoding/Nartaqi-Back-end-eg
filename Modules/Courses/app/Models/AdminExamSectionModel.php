@@ -20,7 +20,8 @@ class AdminExamSectionModel extends Model
         'time_if_free',
         'created_at',
         'updated_at',
-        'success_percentage'
+        'success_percentage',
+        'copied_from_id'
     ];
 
     public function exam()

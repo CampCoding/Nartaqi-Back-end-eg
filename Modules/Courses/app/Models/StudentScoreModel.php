@@ -20,6 +20,7 @@ class StudentScoreModel extends Model
         'student_id',
         'exam_id',
         'score',
+        'time_taken',
     ];
 
     public function student()

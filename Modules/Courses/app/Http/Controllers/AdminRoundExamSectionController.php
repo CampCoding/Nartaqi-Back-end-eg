@@ -35,6 +35,7 @@ class AdminRoundExamSectionController extends Controller
             'round_id' => 'required|exists:rounds,id',
             'title' => 'required|string|max:255',
             'description' => 'nullable|string',
+            'badge_text' => 'nullable|string|max:50',
         ]);
 
         $data['sort_number'] = (int) RoundExamSectionModel::where('round_id', $data['round_id'])->max('sort_number') + 1;
@@ -50,6 +51,7 @@ class AdminRoundExamSectionController extends Controller
             'id' => 'required|exists:round_exam_sections,id',
             'title' => 'sometimes|required|string|max:255',
             'description' => 'nullable|string',
+            'badge_text' => 'nullable|string|max:50',
         ]);
 
         $section = RoundExamSectionModel::find($data['id']);

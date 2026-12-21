@@ -13,6 +13,7 @@ use Modules\Courses\Models\RoundExamSectionModel;
 use Modules\Courses\Models\ExamPdfsModel;
 use Modules\Courses\Models\ExamVideoModel;
 use Modules\Courses\Services\ExamCopyService;
+use Modules\Courses\Services\ExamSyncService;
 
 class AdminExamController extends Controller
 {
@@ -105,7 +106,10 @@ class AdminExamController extends Controller
         if (! $exam) {
             return res_data(null, 'الامتان غير موجود', 404);
         }
+        $before = $exam->only(['title', 'description', 'time', 'success_percentage', 'level', 'type', 'exam_label_id']);
         $exam->update($data);
+        // A bank exam's new settings reach its course copies (where a course didn't change them itself).
+        $exam->setAttribute('synced_copies_count', app(ExamSyncService::class)->examEdited($exam->fresh(), $before));
         return res_data($exam, 'تم تعديل الامتحان بنجاح', 200);
     }
 

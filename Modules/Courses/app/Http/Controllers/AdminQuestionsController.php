@@ -24,6 +24,7 @@ use Modules\Courses\Models\AssignExamModel;
 use Modules\Courses\Models\LessonsModel;
 use Modules\Courses\Models\RoundContetModel;
 use Modules\Courses\Models\Rounds;
+use Modules\Courses\Services\ExamSyncService;
 use Modules\Courses\Services\QuestionSyncService;
 use Illuminate\Support\Facades\Storage;
 
@@ -128,6 +129,8 @@ class AdminQuestionsController extends Controller
                             'question_explanation' => !empty($mcq_option['question_explanation']) ? $mcq_option['question_explanation'] : '',
                         ]);
                     }
+                    // A question added to a bank exam reaches the same section of its course copies.
+                    app(ExamSyncService::class)->questionAdded($question->fresh());
                     return res_data($question, 'تم إضافة السؤال بنجاح', 200);
                 }
                 return res_data(null, 'mcq_array مطلوب لنوع السؤال mcq', 400);
@@ -170,6 +173,8 @@ class AdminQuestionsController extends Controller
                         $createdQuestions[] = $subQuestion;
                     }
                 }
+
+                app(ExamSyncService::class)->paragraphAdded($paragraph_mcq->fresh());
 
                 return res_data([
                     'paragraph' => $paragraph_mcq,
@@ -231,6 +236,8 @@ class AdminQuestionsController extends Controller
                     ]);
                 }
             }
+
+            app(ExamSyncService::class)->questionAdded($question->fresh());
 
             // Load the options relationship before returning
             $question->load('options');
@@ -431,6 +438,10 @@ class AdminQuestionsController extends Controller
                 foreach ($selectedBankQuestions as $bankQuestion) {
                     $copiedQuestions[] = $this->copyBankQuestionToSection($bankQuestion, (int) $sectionId);
                 }
+                // Already saved even if the paragraphs below fail, so they reach the course copies now.
+                foreach ($copiedQuestions as $copiedQuestion) {
+                    app(ExamSyncService::class)->questionAdded($copiedQuestion->fresh());
+                }
             }
 
             // 2. Generate Paragraph questions if requested
@@ -469,6 +480,9 @@ class AdminQuestionsController extends Controller
 
                 foreach ($selectedBankParagraphs as $bankParagraph) {
                     $copiedParagraphs[] = $this->copyBankParagraphToSection($bankParagraph, (int) $sectionId);
+                }
+                foreach ($copiedParagraphs as $copiedParagraph) {
+                    app(ExamSyncService::class)->paragraphAdded($copiedParagraph->fresh());
                 }
             }
 
@@ -596,6 +610,10 @@ class AdminQuestionsController extends Controller
             $newQuestions = $bankQuestions->map(fn ($q) => $this->copyBankQuestionToSection($q, $sectionId));
             $newParagraphs = $bankParagraphs->map(fn ($p) => $this->copyBankParagraphToSection($p, $sectionId));
 
+            $sync = app(ExamSyncService::class);
+            $newQuestions->each(fn ($question) => $sync->questionAdded($question->fresh()));
+            $newParagraphs->each(fn ($paragraph) => $sync->paragraphAdded($paragraph->fresh()));
+
             return [$newQuestions, $newParagraphs];
         });
 
@@ -719,6 +737,9 @@ class AdminQuestionsController extends Controller
                 }
             }
         });
+
+        // The bank order reaches the same section of every course copy.
+        app(ExamSyncService::class)->sectionSorted(AdminExamSectionModel::find($sectionId));
 
         return res_data([
             'exam_section_id' => $sectionId,
@@ -878,9 +899,12 @@ class AdminQuestionsController extends Controller
             return res_data($error, 'خطأ في التحقق من البيانات', 422);
         }
 
-        DB::transaction(function () use ($questions) {
+        // The course copies trashed together with these bank questions come back with them.
+        $ids = $questions->pluck('id')->merge(app(ExamSyncService::class)->copiesTrashedWith($questions));
+
+        DB::transaction(function () use ($ids) {
             AdminQuestionsModel::onlyTrashed()
-                ->whereIn('id', $questions->pluck('id'))
+                ->whereIn('id', $ids)
                 ->update(['deleted_at' => null, 'deleted_by' => null]);
         });
 
@@ -901,8 +925,10 @@ class AdminQuestionsController extends Controller
             return res_data($error, 'خطأ في التحقق من البيانات', 422);
         }
 
-        $ids = $questions->pluck('id');
-        $paragraphIds = $questions->pluck('paragraph_id')->filter()->unique();
+        // The course copies trashed together with these bank questions are deleted for good with them.
+        $copyIds = app(ExamSyncService::class)->copiesTrashedWith($questions);
+        $ids = $questions->pluck('id')->merge($copyIds)->unique()->values();
+        $paragraphIds = AdminQuestionsModel::onlyTrashed()->whereIn('id', $ids)->pluck('paragraph_id')->filter()->unique();
 
         DB::transaction(function () use ($ids, $paragraphIds) {
             QuestionOptionsModel::whereIn('question_id', $ids)->delete();
@@ -923,6 +949,8 @@ class AdminQuestionsController extends Controller
         DB::transaction(function () use ($questions, $adminId) {
             AdminQuestionsModel::whereIn('id', $questions->pluck('id'))->update(['deleted_by' => $adminId]);
             AdminQuestionsModel::whereIn('id', $questions->pluck('id'))->delete();
+            // A question deleted from a bank exam leaves the course copies too (to the trash, restorable).
+            app(ExamSyncService::class)->questionsTrashed($questions->pluck('id'), $adminId);
         });
     }
 

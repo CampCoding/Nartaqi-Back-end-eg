@@ -71,6 +71,7 @@ class StudentAnswerController extends Controller
             'student_id' => 'required|exists:students,id',
             'exam_id' => 'required|exists:exams,id',
             'score' => 'required|string',
+            'time_taken' => 'nullable|integer|min:0|max:604800',
         ]);
         $studentScore = StudentScoreModel::create($data);
         if (!$studentScore) {
@@ -301,7 +302,7 @@ class StudentAnswerController extends Controller
             'exam_label' => $exam->examLabel?->name ?? 'اختبار تدريبي',
             'level' => $exam->level,
             'success_percentage' => $exam->success_percentage,
-        ], $sectionGroups, $questions, $studentAnswers, $storedScore);
+        ], $sectionGroups, $questions, $studentAnswers, $storedScore, $studentScoreRecord?->time_taken);
     }
 
     /**
@@ -354,7 +355,10 @@ class StudentAnswerController extends Controller
             'description' => null,
             'level' => null,
             'questions' => $questions,
-        ]], $questions, $answers, null);
+        ]], $questions, $answers, null,
+            $folderExam->started_at && $folderExam->finished_at
+                ? (int) $folderExam->started_at->diffInSeconds($folderExam->finished_at)
+                : null);
     }
 
     /**
@@ -362,7 +366,7 @@ class StudentAnswerController extends Controller
      * question details) from section groups, the student's answers keyed by question_id, and an
      * optional stored score percentage that overrides the computed one.
      */
-    private function buildExamSummaryReport(array $examInfo, array $sectionGroups, $questions, $studentAnswers, ?float $storedScore)
+    private function buildExamSummaryReport(array $examInfo, array $sectionGroups, $questions, $studentAnswers, ?float $storedScore, ?int $timeTaken = null)
     {
         // Fetch overall performance stats for all questions across ALL students to dynamically determine difficulty
         $overallQuestionStats = StudentAnswerModel::whereIn('question_id', $questions->pluck('id'))
@@ -611,6 +615,7 @@ class StudentAnswerController extends Controller
                 'correct_answers' => $correctAnswersCount,
                 'wrong_answers' => $wrongAnswersCount,
                 'unanswered' => $unansweredCount,
+                'time_taken' => $timeTaken, // seconds, null when unknown
             ],
             'performance_by_difficulty' => $formattedDifficulty,
             'sections_performance' => $sectionsPerformance,

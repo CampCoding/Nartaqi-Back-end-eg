@@ -42,6 +42,7 @@ class RoundExamSectionsBuilder
                 'title' => $section->title,
                 'description' => $section->description,
                 'sort_number' => $section->sort_number,
+                'badge_text' => filled($section->badge_text) ? trim($section->badge_text) : null,
                 'exams' => $exams,
             ];
         }
@@ -52,6 +53,7 @@ class RoundExamSectionsBuilder
                 'title' => null,
                 'description' => null,
                 'sort_number' => null,
+                'badge_text' => null,
                 'exams' => $grouped['none']->pluck('item')->values()->all(),
             ];
         }
