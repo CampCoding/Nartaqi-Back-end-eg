@@ -13,9 +13,9 @@ function wawpApplications(): array
             'appkey'  => 'de03e6f5-6e4e-409b-acf7-430a80fafcea',
             'authkey' => 'xDpQrRsEJRwARvrGeoTqSVCHF4QpF5i4Dp3fdgVVv0fO2xZGH5'
         ],
-        // nartaqi-eg -> device "nartaqi-eg" (201098286080)
+        // added 2026-12-22, replaces e181a49b-... (nartaqi-eg), which now answers "Invalid AppKey"
         [
-            'appkey'  => 'e181a49b-e66b-438c-8d08-eab02e0231e7',
+            'appkey'  => '8ef48c00-f9ff-41e3-b13a-88951f87aea6',
             'authkey' => 'xDpQrRsEJRwARvrGeoTqSVCHF4QpF5i4Dp3fdgVVv0fO2xZGH5'
         ],
     ];
