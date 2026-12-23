@@ -509,7 +509,7 @@ class StudentAnswerController extends Controller
 
                 // Correct option & explanation
                 $correctOption = $q->options->firstWhere('is_correct', 1);
-                $questionExplanation = $correctOption?->question_explanation ?? $q->description ?? '';
+                $questionExplanation = $correctOption?->question_explanation ?? '';
 
                 $numWord = $numberWords[$globalQuestionCounter] ?? "رقم {$globalQuestionCounter}";
 
