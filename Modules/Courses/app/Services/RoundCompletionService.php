@@ -6,6 +6,7 @@ use Modules\Courses\Models\AssignExamModel;
 use Modules\Courses\Models\ExamModel;
 use Modules\Courses\Models\LessonsModel;
 use Modules\Courses\Models\RoundContetModel;
+use Modules\Courses\Models\RoundExamSectionModel;
 use Modules\Courses\Models\StudentScoreModel;
 
 /**
@@ -41,6 +42,25 @@ class RoundCompletionService
                 ->get()
         );
 
+        // Same order as the round's exam sections in the admin ("الإدخال"): section by section in the
+        // sections' order, each section's exams by sort_number. Exams with no section (or a section that
+        // no longer exists) come last.
+        $sectionPositions = RoundExamSectionModel::where('round_id', $roundId)
+            ->orderBy('sort_number')
+            ->orderBy('id')
+            ->pluck('id')
+            ->flip();
+        $sectionOf = fn ($assignment) => $assignment->round_exam_section_id !== null && isset($sectionPositions[$assignment->round_exam_section_id])
+            ? (int) $assignment->round_exam_section_id
+            : null;
+        $roundAssignments = $roundAssignments
+            ->sortBy(fn ($assignment) => [
+                $sectionOf($assignment) !== null ? $sectionPositions[$sectionOf($assignment)] : PHP_INT_MAX,
+                (int) $assignment->sort_number,
+                (int) $assignment->id,
+            ])
+            ->values();
+
         $exams = ExamModel::whereIn(
             'id',
             $lessonAssignments->flatten()->pluck('exam_id')->merge($roundAssignments->pluck('exam_id'))->unique()
@@ -60,7 +80,7 @@ class RoundCompletionService
         foreach ($roundAssignments as $assignment) {
             $exam = $exams->get($assignment->exam_id);
             if ($exam) {
-                $slots[] = $this->slot('full_round', null, null, $exam);
+                $slots[] = $this->slot('full_round', null, null, $exam, $sectionOf($assignment));
             }
         }
 
@@ -128,6 +148,7 @@ class RoundCompletionService
                 'exam_id' => $slot['exam_id'],
                 'exam_name' => $slot['exam_name'],
                 'type' => $slot['type'],
+                'round_exam_section_id' => $slot['round_exam_section_id'] ?? null,
                 'highest_score' => $attempt ? round($attempt['percentage'], 2) . '%' : '0%',
                 'created_at' => $attempt ? self::formatDate($attempt['scored_at']) : null,
                 'solved' => $attempt !== null,
@@ -183,7 +204,41 @@ class RoundCompletionService
             'total_completed_lecture' => $completed($lectureContents),
             'total_completed_full_round' => $completed($fullRoundContents),
             'total_contents' => count($basicContents) + count($lectureContents) + count($fullRoundContents),
+            'full_round_sections' => $this->fullRoundSections((int) $roundId, $fullRoundContents, $completed),
         ];
+    }
+
+    /**
+     * The whole-round exams grouped under the round's exam sections, like the admin set them up
+     * ("الإدخال"): each section with its own percentage. Sections with no exams are left out; exams with
+     * no section are a last group with id null.
+     */
+    private function fullRoundSections(int $roundId, array $items, callable $completed): array
+    {
+        $grouped = collect($items)->groupBy(fn ($item) => $item['round_exam_section_id'] ?? 'none');
+        $summary = fn ($section, array $sectionItems) => [
+            'id' => $section?->id,
+            'title' => $section?->title,
+            'badge_text' => $section && filled($section->badge_text) ? trim($section->badge_text) : null,
+            'sort_number' => $section?->sort_number,
+            'percentage' => self::average($sectionItems) . '%',
+            'total_completed' => $completed($sectionItems),
+            'total_exams' => count($sectionItems),
+            'items' => $sectionItems,
+        ];
+
+        $result = [];
+        $sections = RoundExamSectionModel::where('round_id', $roundId)->orderBy('sort_number')->orderBy('id')->get();
+        foreach ($sections as $section) {
+            if (isset($grouped[$section->id])) {
+                $result[] = $summary($section, $grouped[$section->id]->values()->all());
+            }
+        }
+        if (isset($grouped['none'])) {
+            $result[] = $summary(null, $grouped['none']->values()->all());
+        }
+
+        return $result;
     }
 
     public function totalPercentage(int $roundId, int $studentId): float
@@ -232,7 +287,7 @@ class RoundCompletionService
             : \Carbon\Carbon::parse($date)->format('Y-m-d H:i:s');
     }
 
-    private function slot(string $type, $contentId, $lessonId, $exam): array
+    private function slot(string $type, $contentId, $lessonId, $exam, ?int $roundExamSectionId = null): array
     {
         return [
             'type' => $type,
@@ -240,6 +295,7 @@ class RoundCompletionService
             'lesson_id' => $lessonId,
             'exam_id' => $exam->id,
             'exam_name' => $exam->title,
+            'round_exam_section_id' => $roundExamSectionId,
         ];
     }
 }
