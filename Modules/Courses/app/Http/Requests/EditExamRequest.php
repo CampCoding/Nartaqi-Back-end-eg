@@ -16,6 +16,7 @@ class EditExamRequest extends FormRequest
         return [
             'id' => 'required|exists:exams,id',
             'title' => 'required|string',
+            'badge_text' => 'nullable|string|max:50',
             'description' => 'nullable',
             'exam_type' => 'sometimes|string|max:255',
             'lesson_id' => 'sometimes',
@@ -33,6 +34,8 @@ class EditExamRequest extends FormRequest
             'id.exists' => 'الامتان غير موجود',
             'title.required' => 'العنوان مطلوب',
             'title.string' => 'العنوان يجب أن يكون نص',
+            'badge_text.string' => 'شارة الاختبار يجب أن تكون نص',
+            'badge_text.max' => 'شارة الاختبار لا يجب أن تتجاوز 50 حرف',
             'exam_type.required' => 'نوع الامتحان مطلوب',
             'exam_type.string' => 'نوع الامتحان يجب أن يكون نص',
             'type.sometimes' => 'النوع مطلوب',

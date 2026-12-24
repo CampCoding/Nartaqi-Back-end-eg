@@ -21,7 +21,10 @@ use Modules\Courses\Models\QuestionParagraphsModel;
  */
 class ExamSyncService
 {
-    /** Exam fields the family takes from the exam that was edited (where they still had its old value). */
+    /**
+     * Exam fields the family takes from the exam that was edited (where they still had its old value).
+     * badge_text is left out on purpose: each course keeps its own badge on its copy.
+     */
     private const EXAM_FIELDS = ['title', 'description', 'time', 'success_percentage', 'level', 'type', 'exam_label_id'];
 
     /** Section fields the linked sections take from the section that was edited (same rule). */

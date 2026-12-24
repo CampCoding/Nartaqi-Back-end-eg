@@ -16,6 +16,7 @@ class StoreExamRequest extends FormRequest
         return [
 
             'title' => 'required|string|max:255',
+            'badge_text' => 'nullable|string|max:50',
             'description' => 'nullable',
             'free' => 'required|string|max:255',
             'time' => 'sometimes',
@@ -34,6 +35,8 @@ class StoreExamRequest extends FormRequest
             'title.required' => 'العنوان مطلوب',
             'title.string' => 'العنوان يجب أن يكون نص',
             'title.max' => 'العنوان لا يجب أن يتجاوز 255 حرف',
+            'badge_text.string' => 'شارة الاختبار يجب أن تكون نص',
+            'badge_text.max' => 'شارة الاختبار لا يجب أن تتجاوز 50 حرف',
 
             'time.sometimes' => 'الوقت مطلوب',
             'type.required' => 'النوع مطلوب',

@@ -147,6 +147,7 @@ class RoundCompletionService
                 'lesson_id' => $slot['lesson_id'],
                 'exam_id' => $slot['exam_id'],
                 'exam_name' => $slot['exam_name'],
+                'exam_badge_text' => $slot['exam_badge_text'] ?? null,
                 'type' => $slot['type'],
                 'round_exam_section_id' => $slot['round_exam_section_id'] ?? null,
                 'highest_score' => $attempt ? round($attempt['percentage'], 2) . '%' : '0%',
@@ -295,6 +296,7 @@ class RoundCompletionService
             'lesson_id' => $lessonId,
             'exam_id' => $exam->id,
             'exam_name' => $exam->title,
+            'exam_badge_text' => filled($exam->badge_text) ? trim($exam->badge_text) : null,
             'round_exam_section_id' => $roundExamSectionId,
         ];
     }

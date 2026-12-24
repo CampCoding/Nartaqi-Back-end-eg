@@ -16,6 +16,7 @@ class AdminExamModel extends Model
     protected $table = 'exams';
     protected $fillable = [
         'title',
+        'badge_text',
         'description',
         'free',
         'time',
