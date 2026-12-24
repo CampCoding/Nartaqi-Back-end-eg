@@ -129,7 +129,7 @@ class AdminQuestionsController extends Controller
                             'question_explanation' => !empty($mcq_option['question_explanation']) ? $mcq_option['question_explanation'] : '',
                         ]);
                     }
-                    // A question added to a bank exam reaches the same section of its course copies.
+                    // A question added to any exam reaches the same section of the rest of its family (the bank and every course).
                     app(ExamSyncService::class)->questionAdded($question->fresh());
                     return res_data($question, 'تم إضافة السؤال بنجاح', 200);
                 }
@@ -438,7 +438,7 @@ class AdminQuestionsController extends Controller
                 foreach ($selectedBankQuestions as $bankQuestion) {
                     $copiedQuestions[] = $this->copyBankQuestionToSection($bankQuestion, (int) $sectionId);
                 }
-                // Already saved even if the paragraphs below fail, so they reach the course copies now.
+                // Already saved even if the paragraphs below fail, so they reach the rest of the family now.
                 foreach ($copiedQuestions as $copiedQuestion) {
                     app(ExamSyncService::class)->questionAdded($copiedQuestion->fresh());
                 }
@@ -738,7 +738,7 @@ class AdminQuestionsController extends Controller
             }
         });
 
-        // The bank order reaches the same section of every course copy.
+        // The new order reaches the same section of the rest of the family.
         app(ExamSyncService::class)->sectionSorted(AdminExamSectionModel::find($sectionId));
 
         return res_data([
@@ -899,7 +899,7 @@ class AdminQuestionsController extends Controller
             return res_data($error, 'خطأ في التحقق من البيانات', 422);
         }
 
-        // The course copies trashed together with these bank questions come back with them.
+        // The rest of the family trashed together with these questions comes back with them.
         $ids = $questions->pluck('id')->merge(app(ExamSyncService::class)->copiesTrashedWith($questions));
 
         DB::transaction(function () use ($ids) {
@@ -925,7 +925,7 @@ class AdminQuestionsController extends Controller
             return res_data($error, 'خطأ في التحقق من البيانات', 422);
         }
 
-        // The course copies trashed together with these bank questions are deleted for good with them.
+        // The rest of the family trashed together with these questions is deleted for good with them.
         $copyIds = app(ExamSyncService::class)->copiesTrashedWith($questions);
         $ids = $questions->pluck('id')->merge($copyIds)->unique()->values();
         $paragraphIds = AdminQuestionsModel::onlyTrashed()->whereIn('id', $ids)->pluck('paragraph_id')->filter()->unique();
@@ -949,7 +949,7 @@ class AdminQuestionsController extends Controller
         DB::transaction(function () use ($questions, $adminId) {
             AdminQuestionsModel::whereIn('id', $questions->pluck('id'))->update(['deleted_by' => $adminId]);
             AdminQuestionsModel::whereIn('id', $questions->pluck('id'))->delete();
-            // A question deleted from a bank exam leaves the course copies too (to the trash, restorable).
+            // A question deleted from any exam leaves the rest of its family too (to the trash, restorable).
             app(ExamSyncService::class)->questionsTrashed($questions->pluck('id'), $adminId);
         });
     }

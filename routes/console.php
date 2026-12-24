@@ -68,3 +68,34 @@ Artisan::command('payments:fix-old-invoices {--dry-run : Only report} {--check-g
     $this->newLine();
     $this->line(json_encode(['applied' => $apply] + $report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 })->purpose('Repair old Fawaterk v2 payment rows (lost invoice ids, duplicate "paid 0" rows)');
+
+// Exams two or more courses share (one exam id, so a student's results in one course show in the other).
+// Each one stays with the course that got it first, with all its results; every other course gets its own
+// copy, and its students start it from zero there. Only a report unless --apply.
+Artisan::command('exams:split-shared {--apply : Really give each other course its own copy (without it, only a report)}', function (Modules\Courses\Services\SharedExamsSplitter $splitter) {
+    if (!Modules\Courses\Services\ExamSyncService::enabled()) {
+        $this->error('Run php artisan migrate first (the copied_from_id columns are missing).');
+        return 1;
+    }
+    $apply = (bool) $this->option('apply');
+    $this->info($apply ? 'Giving each other course its own copy...' : 'Report only (nothing is saved). Add --apply to do it.');
+
+    $bar = null;
+    $report = $splitter->run($apply, function ($done, $total) use (&$bar) {
+        $bar ??= $this->output->createProgressBar($total);
+        $bar->setProgress($done);
+    });
+    $bar?->finish();
+    $this->newLine(2);
+
+    $this->table(['exam', 'title', 'kept by course', 'own copy for', 'students start over'], collect($report['exams'])->map(fn ($e) => [
+        $e['exam_id'] . ($e['bank_exam'] ? ' (bank)' : ''),
+        mb_strimwidth((string) $e['title'], 0, 40, '…'),
+        '[' . $e['kept_by']['round_id'] . '] ' . $e['kept_by']['name'],
+        collect($e['copies_for'])->map(fn ($r) => '[' . $r['round_id'] . '] ' . $r['name']
+            . (isset($e['new_copies']) ? ' → exam ' . (collect($e['new_copies'])->firstWhere('round_id', $r['round_id'])['exam_id'] ?? '?') : ''))->implode(', '),
+        $e['students_starting_over'],
+    ])->all());
+    unset($report['exams']);
+    $this->line(json_encode(['applied' => $apply] + $report, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE));
+})->purpose('Give every course its own copy of the exams courses share (results stay with the first course)');

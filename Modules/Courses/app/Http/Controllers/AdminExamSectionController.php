@@ -115,7 +115,7 @@ class AdminExamSectionController extends Controller
             $section = AdminExamSectionModel::create($data);
             if ($section) {
                 $this->recalculateExamTotalTime($data['exam_id']);
-                // The same section in every course copy of a bank exam.
+                // The same section in the rest of the exam's family (the bank and every course).
                 foreach (app(ExamSyncService::class)->sectionAdded($section) as $copyExamId) {
                     $this->recalculateExamTotalTime($copyExamId);
                 }
@@ -152,7 +152,7 @@ class AdminExamSectionController extends Controller
             }
 
             $examId = $section->exam_id;
-            // The copies' sections linked to a bank section go with it.
+            // The same section in the rest of the family goes with it.
             $copyExamIds = app(ExamSyncService::class)->sectionDeleting($section);
             $section->delete();
             $this->recalculateExamTotalTime($examId);

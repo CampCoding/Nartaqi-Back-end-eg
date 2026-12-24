@@ -12,17 +12,19 @@ use Modules\Courses\Models\QuestionOptionsModel;
 use Modules\Courses\Models\QuestionParagraphsModel;
 
 /**
- * Changes made to a bank exam reach its course copies (exams with from_copy = '1' and copied_from_id =
- * the bank exam): its settings, its sections, and the questions and paragraphs added to, removed from or
- * reordered in it. Changes made inside a course copy stay in that copy. (Editing an existing question or
- * paragraph is QuestionSyncService's: it already edits every copy.)
+ * An exam and its copies are one "family": a bank exam (or the first exam the copies came from) and every
+ * exam whose copied_from_id points at it. Sections, paragraphs and questions are linked the same way, each
+ * copy pointing at the one it came from (the root). A change made in any exam of the family reaches all the
+ * others, the bank and every course: its settings, its sections, and the questions and paragraphs added
+ * to, removed from or reordered in it. (Editing an existing question or paragraph is QuestionSyncService's:
+ * it already edits the whole family.) Deleting an exam from a course is not a change to the family.
  */
 class ExamSyncService
 {
-    /** Exam fields a copy takes from its bank exam (when the copy still had the bank's old value). */
+    /** Exam fields the family takes from the exam that was edited (where they still had its old value). */
     private const EXAM_FIELDS = ['title', 'description', 'time', 'success_percentage', 'level', 'type', 'exam_label_id'];
 
-    /** Section fields a copy's section takes from its bank section (same rule). */
+    /** Section fields the linked sections take from the section that was edited (same rule). */
     private const SECTION_FIELDS = ['title', 'description', 'time_if_free', 'success_percentage'];
 
     /** Whether every link column exists (the migrations may run after the code is uploaded). */
@@ -41,40 +43,55 @@ class ExamSyncService
         return $exam !== null && (string) $exam->from_copy !== '1';
     }
 
-    /** The course copies of a bank exam (none for a copy). */
-    public function copiesOf(?AdminExamModel $exam): Collection
+    /** The id the whole family points at (an exam, section, paragraph or question). */
+    public static function rootOf($model): int
     {
-        if (!self::enabled() || !self::isBankExam($exam)) {
-            return collect();
-        }
-
-        return AdminExamModel::where('from_copy', '1')->where('copied_from_id', $exam->id)->get();
+        return (int) ($model->copied_from_id ?: $model->id);
     }
 
-    /** The sections of the course copies that came from this bank section (none for a copy's section). */
-    public function linkedSections(?AdminExamSectionModel $section): Collection
+    /** The other exams of this exam's family: its root and every copy of it, this one left out. */
+    public function familyOf(?AdminExamModel $exam): Collection
     {
-        if (!$section || !self::enabled() || !self::isBankExam(AdminExamModel::find($section->exam_id))) {
+        if (!$exam || !self::enabled()) {
             return collect();
         }
+        $root = self::rootOf($exam);
 
-        return AdminExamSectionModel::where('copied_from_id', $section->id)->get();
+        return AdminExamModel::where(fn ($q) => $q->where('id', $root)->orWhere('copied_from_id', $root))
+            ->where('id', '!=', $exam->id)
+            ->orderBy('id')
+            ->get();
+    }
+
+    /** The same section in the other exams of the family (sections of a deleted exam left out). */
+    public function linkedSections(?AdminExamSectionModel $section): Collection
+    {
+        if (!$section || !self::enabled()) {
+            return collect();
+        }
+        $root = self::rootOf($section);
+
+        return AdminExamSectionModel::where(fn ($q) => $q->where('id', $root)->orWhere('copied_from_id', $root))
+            ->where('id', '!=', $section->id)
+            ->whereIn('exam_id', AdminExamModel::select('id'))
+            ->orderBy('id')
+            ->get();
     }
 
     // ------------------------------------------------------------------ exam and section settings
 
     /**
-     * After a bank exam was saved. $before = its fields before the save. A copy takes each changed field
-     * only if it still had the old value (a course that renamed its copy keeps its own title).
-     * Returns how many copies changed.
+     * After an exam was saved. $before = its fields before the save. Every other exam of the family takes
+     * each changed field only if it still had the old value (a course that renamed its copy keeps its own
+     * title). Returns how many exams changed.
      */
     public function examEdited(AdminExamModel $exam, array $before): int
     {
         $changed = 0;
-        foreach ($this->copiesOf($exam) as $copy) {
-            $changes = $this->changesFor($copy, $exam, $before, self::EXAM_FIELDS);
+        foreach ($this->familyOf($exam) as $other) {
+            $changes = $this->changesFor($other, $exam, $before, self::EXAM_FIELDS);
             if ($changes) {
-                $copy->update($changes);
+                $other->update($changes);
                 $changed++;
             }
         }
@@ -82,30 +99,30 @@ class ExamSyncService
         return $changed;
     }
 
-    /** A section just added to a bank exam: the same section in every copy. Returns the copy exam ids. */
+    /** A section just added to an exam: the same section in every other exam of the family. Returns their ids. */
     public function sectionAdded(AdminExamSectionModel $section): array
     {
         $examIds = [];
-        foreach ($this->copiesOf(AdminExamModel::find($section->exam_id)) as $copy) {
+        foreach ($this->familyOf(AdminExamModel::find($section->exam_id)) as $other) {
             $copySection = $section->replicate();
-            $copySection->exam_id = $copy->id;
-            $copySection->copied_from_id = $section->id;
+            $copySection->exam_id = $other->id;
+            $copySection->copied_from_id = self::rootOf($section);
             $copySection->save();
-            $examIds[] = $copy->id;
+            $examIds[] = $other->id;
         }
 
         return $examIds;
     }
 
-    /** After a bank section was saved ($before = its fields before). Returns the copy exam ids changed. */
+    /** After a section was saved ($before = its fields before). Returns the ids of the other exams changed. */
     public function sectionEdited(AdminExamSectionModel $section, array $before): array
     {
         $examIds = [];
-        foreach ($this->linkedSections($section) as $copySection) {
-            $changes = $this->changesFor($copySection, $section, $before, self::SECTION_FIELDS);
+        foreach ($this->linkedSections($section) as $linked) {
+            $changes = $this->changesFor($linked, $section, $before, self::SECTION_FIELDS);
             if ($changes) {
-                $copySection->update($changes);
-                $examIds[] = $copySection->exam_id;
+                $linked->update($changes);
+                $examIds[] = $linked->exam_id;
             }
         }
 
@@ -113,15 +130,15 @@ class ExamSyncService
     }
 
     /**
-     * A bank section about to be deleted: the copies' sections linked to it are deleted the same way.
-     * Call before deleting the bank section. Returns the copy exam ids changed.
+     * A section about to be deleted: the same section in the other exams of the family is deleted the same
+     * way. Call before deleting the section. Returns the ids of the other exams changed.
      */
     public function sectionDeleting(AdminExamSectionModel $section): array
     {
         $examIds = [];
-        foreach ($this->linkedSections($section) as $copySection) {
-            $examIds[] = $copySection->exam_id;
-            $copySection->delete();
+        foreach ($this->linkedSections($section) as $linked) {
+            $examIds[] = $linked->exam_id;
+            $linked->delete();
         }
 
         return $examIds;
@@ -130,52 +147,52 @@ class ExamSyncService
     // ------------------------------------------------------------------ questions and paragraphs
 
     /**
-     * A standalone question just added to a bank section (or a question added to a bank paragraph):
-     * the same question, with its options and answer, in every copy's linked section. Returns how many.
+     * A standalone question just added to a section (or a question added to a paragraph): the same question,
+     * with its options and answer, in the same section of every other exam of the family. Returns how many.
      */
     public function questionAdded(AdminQuestionsModel $question): int
     {
         $added = 0;
         $paragraphRoot = $question->paragraph_id
-            ? QuestionSyncService::rootOf(QuestionParagraphsModel::find($question->paragraph_id))
+            ? self::rootOf(QuestionParagraphsModel::find($question->paragraph_id))
             : null;
 
-        foreach ($this->linkedSections(AdminExamSectionModel::find($question->exam_section_id)) as $copySection) {
+        foreach ($this->linkedSections(AdminExamSectionModel::find($question->exam_section_id)) as $linked) {
             $paragraphId = null;
             if ($paragraphRoot) {
-                // The copy's own paragraph for it; a copy without that paragraph is left alone.
-                $paragraphId = QuestionParagraphsModel::where('exam_section_id', $copySection->id)
-                    ->where('copied_from_id', $paragraphRoot)
+                // That exam's own copy of the paragraph; an exam without it is left alone.
+                $paragraphId = QuestionParagraphsModel::where('exam_section_id', $linked->id)
+                    ->where(fn ($q) => $q->where('id', $paragraphRoot)->orWhere('copied_from_id', $paragraphRoot))
                     ->value('id');
                 if (!$paragraphId) {
                     continue;
                 }
             }
-            $this->copyQuestion($question, $copySection->id, $paragraphId);
+            $this->copyQuestion($question, $linked->id, $paragraphId);
             $added++;
         }
 
         return $added;
     }
 
-    /** A paragraph just added to a bank section with its questions: the same in every copy. */
+    /** A paragraph just added to a section with its questions: the same in every other exam of the family. */
     public function paragraphAdded(QuestionParagraphsModel $paragraph): int
     {
         $questions = AdminQuestionsModel::where('paragraph_id', $paragraph->id)->orderBy('sort_order')->orderBy('id')->get();
         $added = 0;
 
-        foreach ($this->linkedSections(AdminExamSectionModel::find($paragraph->exam_section_id)) as $copySection) {
+        foreach ($this->linkedSections(AdminExamSectionModel::find($paragraph->exam_section_id)) as $linked) {
             $copyParagraph = $paragraph->replicate();
-            $copyParagraph->exam_section_id = $copySection->id;
-            // Legacy column (see ExamCopyService): never point a copy at the bank's question.
+            $copyParagraph->exam_section_id = $linked->id;
+            // Legacy column (see ExamCopyService): never point a copy at another exam's question.
             if (array_key_exists('question_id', $paragraph->getAttributes())) {
                 $copyParagraph->question_id = null;
             }
-            $copyParagraph->copied_from_id = QuestionSyncService::rootOf($paragraph);
+            $copyParagraph->copied_from_id = self::rootOf($paragraph);
             $copyParagraph->save();
 
             foreach ($questions as $question) {
-                $this->copyQuestion($question, $copySection->id, $copyParagraph->id);
+                $this->copyQuestion($question, $linked->id, $copyParagraph->id);
             }
             $added++;
         }
@@ -184,16 +201,19 @@ class ExamSyncService
     }
 
     /**
-     * Bank questions that were just moved to the trash: their copies in the courses go to the trash too,
-     * with the same deleted_at, so restoring or force deleting the bank question finds exactly them.
+     * Questions that were just moved to the trash: the same questions everywhere else in their family go to
+     * the trash too, with the same deleted_at, so restoring or force deleting any of them finds exactly them.
      */
     public function questionsTrashed(Collection $questionIds, ?int $adminId): int
     {
-        $bank = $this->bankQuestions(AdminQuestionsModel::onlyTrashed()->whereIn('id', $questionIds)->get());
+        if (!self::enabled() || $questionIds->isEmpty()) {
+            return 0;
+        }
         $count = 0;
 
-        foreach ($bank as $question) {
-            $count += AdminQuestionsModel::where('copied_from_id', QuestionSyncService::rootOf($question))
+        foreach (AdminQuestionsModel::onlyTrashed()->whereIn('id', $questionIds)->get() as $question) {
+            $root = self::rootOf($question);
+            $count += AdminQuestionsModel::where(fn ($q) => $q->where('id', $root)->orWhere('copied_from_id', $root))
                 ->update(['deleted_by' => $adminId, 'deleted_at' => $question->deleted_at]);
         }
 
@@ -201,40 +221,46 @@ class ExamSyncService
     }
 
     /**
-     * The copies trashed together with these bank questions (same deleted_at). Read before the bank
+     * The rest of the family trashed together with these questions (same deleted_at). Read before the
      * questions are restored or force deleted (their deleted_at is gone after a restore).
      */
     public function copiesTrashedWith(Collection $trashedQuestions): Collection
     {
+        if (!self::enabled() || $trashedQuestions->isEmpty()) {
+            return collect();
+        }
         $ids = collect();
-        foreach ($this->bankQuestions($trashedQuestions) as $question) {
+
+        foreach ($trashedQuestions as $question) {
+            $root = self::rootOf($question);
             $ids = $ids->merge(AdminQuestionsModel::onlyTrashed()
-                ->where('copied_from_id', QuestionSyncService::rootOf($question))
+                ->where(fn ($q) => $q->where('id', $root)->orWhere('copied_from_id', $root))
+                ->where('id', '!=', $question->id)
                 ->where('deleted_at', $question->deleted_at)
                 ->pluck('id'));
         }
 
-        return $ids->unique()->values();
+        return $ids->diff($trashedQuestions->pluck('id'))->unique()->values();
     }
 
-    /** After a bank section was reordered: the same order in every copy's linked section. */
+    /** After a section was reordered: the same order in the same section of every other exam of the family. */
     public function sectionSorted(AdminExamSectionModel $section): void
     {
         $positions = AdminQuestionsModel::where('exam_section_id', $section->id)
             ->orderBy('sort_order')->orderBy('id')
             ->get(['id', 'copied_from_id'])
             ->values()
-            ->mapWithKeys(fn ($question, $index) => [QuestionSyncService::rootOf($question) => $index]);
+            ->mapWithKeys(fn ($question, $index) => [self::rootOf($question) => $index]);
 
-        foreach ($this->linkedSections($section) as $copySection) {
-            $questions = AdminQuestionsModel::where('exam_section_id', $copySection->id)
+        foreach ($this->linkedSections($section) as $linked) {
+            $questions = AdminQuestionsModel::where('exam_section_id', $linked->id)
                 ->orderBy('sort_order')->orderBy('id')
                 ->get(['id', 'copied_from_id', 'sort_order'])
                 ->values();
 
-            // Bank order first; a question only this course has keeps its place after them.
+            // The new order first; a question the sorted section doesn't have keeps its place after them.
             $sorted = $questions
-                ->map(fn ($question, $index) => [$question, $positions[$question->copied_from_id] ?? PHP_INT_MAX, $index])
+                ->map(fn ($question, $index) => [$question, $positions[self::rootOf($question)] ?? PHP_INT_MAX, $index])
                 ->sort(fn ($a, $b) => [$a[1], $a[2]] <=> [$b[1], $b[2]])
                 ->values();
 
@@ -248,13 +274,13 @@ class ExamSyncService
 
     // ------------------------------------------------------------------ helpers
 
-    /** One question with its options and answer, into a copy's section (and paragraph). */
+    /** One question with its options and answer, into another exam's section (and paragraph). */
     private function copyQuestion(AdminQuestionsModel $question, int $sectionId, ?int $paragraphId): AdminQuestionsModel
     {
         $copy = $question->replicate();
         $copy->exam_section_id = $sectionId;
         $copy->paragraph_id = $paragraphId;
-        $copy->copied_from_id = QuestionSyncService::rootOf($question);
+        $copy->copied_from_id = self::rootOf($question);
         $copy->created_at = now();
         $copy->updated_at = now();
         $copy->save();
@@ -278,22 +304,8 @@ class ExamSyncService
         return $copy;
     }
 
-    /** The questions of a list that belong to a bank exam. */
-    private function bankQuestions(Collection $questions): Collection
-    {
-        if (!self::enabled() || $questions->isEmpty()) {
-            return collect();
-        }
-        $bankSectionIds = AdminExamSectionModel::whereIn('id', $questions->pluck('exam_section_id')->unique())
-            ->whereIn('exam_id', AdminExamModel::select('id')->where(fn ($q) => $q->whereNull('from_copy')->orWhere('from_copy', '!=', '1')))
-            ->pluck('id')
-            ->flip();
-
-        return $questions->filter(fn ($question) => isset($bankSectionIds[$question->exam_section_id]))->values();
-    }
-
-    /** The changed fields a copy takes: changed in the bank, and the copy still had the bank's old value. */
-    private function changesFor($copy, $bank, array $before, array $fields): array
+    /** The changed fields another exam (or section) takes: changed here, and it still had the old value. */
+    private function changesFor($other, $edited, array $before, array $fields): array
     {
         $changes = [];
         foreach ($fields as $field) {
@@ -301,11 +313,11 @@ class ExamSyncService
                 continue;
             }
             $old = $before[$field];
-            $new = $bank->{$field};
+            $new = $edited->{$field};
             if ((string) $old === (string) $new) {
                 continue;
             }
-            if ((string) $copy->{$field} === (string) $old) {
+            if ((string) $other->{$field} === (string) $old) {
                 $changes[$field] = $new;
             }
         }

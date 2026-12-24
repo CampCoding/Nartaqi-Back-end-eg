@@ -158,13 +158,19 @@ class AssignExamController extends Controller
         // bank exam itself, and a lesson-attached bank exam vanishes from getAllExams.
         $isBankExam = AdminExamModel::where('id', $data['exam_id'])->value('from_copy') != '1';
 
-        if ($isBankExam) {
+        // A copy another round already uses is copied too. Students' results are kept per exam, so two
+        // rounds sharing one exam would show a student's results from one round in the other. The copies
+        // stay one family (ExamSyncService): editing the exam in any of them edits all of them.
+        $usedByAnotherRound = !$isBankExam
+            && $this->usedByAnotherRound((int) $data['exam_id'], $this->roundOf($data['type'], $data['lesson_or_round_id']));
+
+        if ($isBankExam || $usedByAnotherRound) {
             return $this->assignCopy($data);
         }
 
-        // The exam is already a copy: attach it as it is. The same exam is never assigned twice to the
-        // same round/lesson: adding it again returns the existing assignment (moved to the given section,
-        // if one was sent).
+        // The exam is a copy no other round uses: attach it as it is. The same exam is never assigned twice
+        // to the same round/lesson: adding it again returns the existing assignment (moved to the given
+        // section, if one was sent).
         $existing = $this->findAssignment($data, [(int) $data['exam_id']]);
 
         if (!$existing && !$this->claimAssign($data)) {
@@ -186,9 +192,39 @@ class AssignExamController extends Controller
         return res_data($assign_exam_round, 'تم تعيين الامتحان بنجاح', 200);
     }
 
+    /** The round a full_round assignment or a lesson belongs to (null for a lesson that doesn't exist). */
+    private function roundOf(string $type, $lessonOrRoundId): ?int
+    {
+        if ($type !== 'lesson') {
+            return (int) $lessonOrRoundId;
+        }
+        $roundId = DB::table('lessons')
+            ->join('round_contents', 'round_contents.id', '=', 'lessons.round_content_id')
+            ->where('lessons.id', $lessonOrRoundId)
+            ->value('round_contents.round_id');
+
+        return $roundId === null ? null : (int) $roundId;
+    }
+
+    /** Whether the exam is assigned to a round other than this one (to the round itself or to one of its lessons). */
+    private function usedByAnotherRound(int $examId, ?int $roundId): bool
+    {
+        $table = (new AssignExamModel())->getTable();
+        $fullRounds = DB::table($table)->where('type', 'full_round')->where('exam_id', $examId)->pluck('lesson_or_round_id');
+        $lessonRounds = DB::table($table)
+            ->join('lessons', 'lessons.id', '=', $table . '.lesson_or_round_id')
+            ->join('round_contents', 'round_contents.id', '=', 'lessons.round_content_id')
+            ->where($table . '.type', 'lesson')
+            ->where($table . '.exam_id', $examId)
+            ->pluck('round_contents.round_id');
+
+        return $fullRounds->merge($lessonRounds)->map(fn ($id) => (int) $id)->contains(fn ($id) => $id !== $roundId);
+    }
+
     /**
-     * Copy a bank exam and attach the copy. If this round/lesson already has the bank exam (attached
-     * directly, the old way) or a copy of it, nothing is copied and the existing assignment is returned.
+     * Copy an exam (a bank exam, or a copy another round uses) and attach the copy. If this round/lesson
+     * already has an exam of the same family (the bank exam attached directly the old way, or any copy of
+     * it), nothing is copied and the existing assignment is returned.
      */
     private function assignCopy(array $data)
     {

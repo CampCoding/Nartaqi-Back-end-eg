@@ -108,7 +108,7 @@ class AdminExamController extends Controller
         }
         $before = $exam->only(['title', 'description', 'time', 'success_percentage', 'level', 'type', 'exam_label_id']);
         $exam->update($data);
-        // A bank exam's new settings reach its course copies (where a course didn't change them itself).
+        // The new settings reach the rest of the exam's family, the bank and every course (where one didn't change them itself).
         $exam->setAttribute('synced_copies_count', app(ExamSyncService::class)->examEdited($exam->fresh(), $before));
         return res_data($exam, 'تم تعديل الامتحان بنجاح', 200);
     }
@@ -127,6 +127,7 @@ class AdminExamController extends Controller
     /**
      * Copy an existing exam (sections, paragraphs, questions, options, answers)
      * into a brand new, independent exam instead of building one from scratch.
+     * It is not linked to the original: changing either one never changes the other.
      */
     public function copy_exam(Request $request)
     {
@@ -136,7 +137,7 @@ class AdminExamController extends Controller
 
         $newExam = DB::transaction(function () use ($data) {
             $examIdMap = [];
-            return $this->examCopyService->copyExamWithQuestions((int) $data['exam_id'], $examIdMap);
+            return $this->examCopyService->copyExamWithQuestions((int) $data['exam_id'], $examIdMap, false);
         });
 
         if (!$newExam) {

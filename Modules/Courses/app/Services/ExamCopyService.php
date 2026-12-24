@@ -15,8 +15,10 @@ class ExamCopyService
      * Copy an exam with all its sections, paragraphs, questions, options and answers.
      * $examIdMap is shared across a single copy operation so the same source exam
      * is never copied twice (e.g. when it's assigned to more than one lesson).
+     * $linked = false makes an independent exam: nothing in it points back at the original (exam, sections,
+     * paragraphs, questions), so it is not in the original's family and the two never sync.
      */
-    public function copyExamWithQuestions(int $examId, array &$examIdMap): ?AdminExamModel
+    public function copyExamWithQuestions(int $examId, array &$examIdMap, bool $linked = true): ?AdminExamModel
     {
         if (isset($examIdMap[$examId])) {
             return AdminExamModel::find($examIdMap[$examId]);
@@ -31,7 +33,7 @@ class ExamCopyService
         $newExam->from_copy = '1';
         // Always point at the bank exam it all started from, also when copying a copy.
         if (AdminExamModel::tracksCopySource()) {
-            $newExam->copied_from_id = $originalExam->copied_from_id ?: $originalExam->id;
+            $newExam->copied_from_id = $linked ? ($originalExam->copied_from_id ?: $originalExam->id) : null;
         }
         $newExam->created_at = now();
         $newExam->updated_at = now();
@@ -45,7 +47,9 @@ class ExamCopyService
             $newSection = $section->replicate();
             $newSection->exam_id = $newExam->id;
             // Remember the bank section, so questions added to it later reach this copy too.
-            if (ExamSyncService::enabled()) {
+            if (!$linked) {
+                $this->unlink($newSection, $section);
+            } elseif (ExamSyncService::enabled()) {
                 $newSection->copied_from_id = $section->copied_from_id ?: $section->id;
             }
             $newSection->created_at = now();
@@ -67,7 +71,9 @@ class ExamCopyService
                     $newParagraph->question_id = null;
                 }
                 // Remember the bank paragraph, so editing it anywhere edits every copy.
-                if (QuestionSyncService::enabled()) {
+                if (!$linked) {
+                    $this->unlink($newParagraph, $paragraph);
+                } elseif (QuestionSyncService::enabled()) {
                     $newParagraph->copied_from_id = QuestionSyncService::rootOf($paragraph);
                 }
                 $newParagraph->save();
@@ -86,7 +92,9 @@ class ExamCopyService
                 }
 
                 // Remember the bank question, so editing it anywhere edits every copy.
-                if (QuestionSyncService::enabled()) {
+                if (!$linked) {
+                    $this->unlink($newQuestion, $question);
+                } elseif (QuestionSyncService::enabled()) {
                     $newQuestion->copied_from_id = QuestionSyncService::rootOf($question);
                 }
                 $newQuestion->created_at = now();
@@ -113,5 +121,13 @@ class ExamCopyService
         }
 
         return $newExam;
+    }
+
+    /** An independent copy doesn't keep the link replicate() carried over (where the column exists). */
+    private function unlink($copy, $original): void
+    {
+        if (array_key_exists('copied_from_id', $original->getAttributes())) {
+            $copy->copied_from_id = null;
+        }
     }
 }
